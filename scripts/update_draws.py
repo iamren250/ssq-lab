@@ -201,6 +201,9 @@ def load_guangxi():
         }
 
     if not draws:
+        print("广西页面HTTP响应长度：", len(html))
+        print("广西页面解析到的表格行数：", len(parser.rows))
+        print("广西页面前3行：", repr(parser.rows[:3]))
         raise RuntimeError("广西福彩数据读取失败")
 
     return draws
