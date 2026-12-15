@@ -19,14 +19,14 @@ GUANGXI_URL = "https://www.gxcaipiao.com.cn/notice/list/ssq/1.html"
 
 def fetch(url):
     last_error = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urlopen(req, timeout=40) as response:
+            with urlopen(req, timeout=15) as response:
                 return response.read()
         except Exception as exc:
             last_error = exc
-            time.sleep(2 * (attempt + 1))
+            time.sleep(1)
     raise RuntimeError(f"获取失败：{url}；{last_error}")
 
 
