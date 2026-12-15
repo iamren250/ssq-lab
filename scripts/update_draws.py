@@ -168,29 +168,57 @@ def load_latest():
     return draws
 
 def load_guangxi():
-    html = fetch(GUANGXI_URL).decode("utf-8", errors="replace")
-    parser = TableParser()
-    parser.feed(html)
+    """读取中国福彩网官方近期数据；保留旧函数名以减少其他代码改动。"""
+    import subprocess
+    import tempfile
+
+    home = "https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/"
+    api = (
+        "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice"
+        "?name=ssq&issueCount=100&pageNo=1&pageSize=100&systemType=PC"
+    )
+    headers = [
+        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+    ]
+
+    with tempfile.TemporaryDirectory() as folder:
+        cookie = folder + "/cookies.txt"
+
+        subprocess.run(
+            ["curl", "-fsSL", "-L", "--max-time", "40",
+             "-c", cookie, "-o", "/dev/null"] + headers + [home],
+            check=True, timeout=45
+        )
+
+        raw = subprocess.run(
+            ["curl", "-fsSL", "-L", "--max-time", "40",
+             "-b", cookie, "-H", "Accept: application/json",
+             "-H", "Referer: " + home] + headers + [api],
+            check=True, capture_output=True, text=True, timeout=45
+        ).stdout
+
+    payload = json.loads(raw)
+    if str(payload.get("state")) != "0":
+        raise RuntimeError("中国福彩网接口返回异常")
+
+    rows = payload.get("result")
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("中国福彩网没有返回开奖数据")
+
     draws = {}
-
-    for row in parser.rows:
-        if len(row) < 3:
+    for row in rows:
+        issue = str(row.get("code", "")).strip()
+        date_match = re.search(
+            r"20\\d{2}-\\d{2}-\\d{2}", str(row.get("date", ""))
+        )
+        try:
+            red = [int(x) for x in str(row.get("red", "")).split(",")]
+            blue = int(str(row.get("blue", "")).strip())
+        except (TypeError, ValueError):
             continue
 
-        issue = row[0].strip()
-        if not re.fullmatch(r"20\d{5}", issue):
-            continue
-
-        date_match = re.search(r"20\d{2}-\d{2}-\d{2}", row[1])
-        nums = [int(x) for x in re.findall(r"\d+", row[2])]
-
-        if not date_match or len(nums) != 7:
-            continue
-
-        red = nums[:6]
-        blue = nums[6]
-
-        if not valid(issue, red, blue):
+        if not date_match or not valid(issue, red, blue):
             continue
 
         draws[issue] = {
@@ -200,11 +228,10 @@ def load_guangxi():
             "blue": blue
         }
 
-    if not draws:
-        print("广西页面HTTP响应长度：", len(html))
-        print("广西页面解析到的表格行数：", len(parser.rows))
-        print("广西页面前3行：", repr(parser.rows[:3]))
-        raise RuntimeError("广西福彩数据读取失败")
+    if len(draws) < 10:
+        raise RuntimeError(
+            f"中国福彩网有效数据不足：只读取到 {len(draws)} 期"
+        )
 
     return draws
 def main():
