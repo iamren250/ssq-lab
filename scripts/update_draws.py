@@ -54,10 +54,12 @@ class TableParser(HTMLParser):
             self.row = []
         elif tag in ("td", "th") and self.row is not None:
             self.cell = []
+        elif tag in ("span", "b", "strong", "i", "em") and self.cell is not None:
+            self.cell.append(" ")
         elif tag == "img" and self.cell is not None:
             value = attrs.get("alt") or attrs.get("title") or ""
             if value:
-                self.cell.append(value)
+                self.cell.append(" " + value + " ")
 
     def handle_data(self, data):
         if self.cell is not None:
@@ -167,12 +169,11 @@ def load_guangxi():
         if not date or not re.fullmatch(r"20\d{5}", issue):
             continue
 
-        number_text = re.sub(r"\D", "", row[2])
-        if len(number_text) != 14:
+        nums = [int(x) for x in re.findall(r"\d+", row[2])]
+        if len(nums) != 7:
             continue
 
-        red = [int(number_text[i:i + 2]) for i in range(0, 12, 2)]
-        blue = int(number_text[12:14])
+        red, blue = nums[:6], nums[6]
         if not valid(issue, red, blue):
             continue
 
