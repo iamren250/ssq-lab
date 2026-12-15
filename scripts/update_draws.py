@@ -95,7 +95,7 @@ def load_history():
             raise RuntimeError(f"历史库内部期号冲突：{issue}")
         draws[issue] = item
 
-    if len(draws) < 3500:
+    if len(draws) < 2000:
         raise RuntimeError(f"历史数据数量异常：只读取到 {len(draws)} 期，停止更新")
     return draws
 
@@ -224,8 +224,18 @@ def main():
                 issue = str(item.get("issue", ""))
                 red = item.get("red", [])
                 blue = item.get("blue")
-                if valid(issue, red, blue) and issue not in history:
+                if not valid(issue, red, blue):
+                    continue
+                if issue in history:
+                    if history[issue]["red"] != red or history[issue]["blue"] != blue:
+                        raise RuntimeError(f"现有开奖记录与历史数据源冲突：{issue}，停止更新")
+                    if not history[issue].get("date") and item.get("date"):
+                        history[issue]["date"] = item["date"]
+                else:
                     history[issue] = item
+
+    if len(history) < 3500:
+        raise RuntimeError(f"合并后历史开奖记录不足：{len(history)} 期，停止写入")
 
     result = sorted(history.values(), key=lambda x: x["issue"], reverse=True)
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
