@@ -16,6 +16,7 @@ VALIDATION_URL = "https://raw.githubusercontent.com/cs4745/PickWise/main/data/va
 LATEST_URL = "https://www.swlc.net.cn/lottery/ssq.html?limit=100&view=previous"
 GUANGXI_URL = "https://www.gxcaipiao.com.cn/notice/list/ssq/1.html"
 
+
 def fetch(url):
     last_error = None
     for attempt in range(3):
@@ -66,6 +67,11 @@ class TableParser(HTMLParser):
             self.row = None
 
 
+def parse_date(value):
+    match = re.search(r"20\d{2}-\d{2}-\d{2}", str(value))
+    return match.group() if match else None
+
+
 def load_history():
     raw = fetch(HISTORY_URL).decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(raw))
@@ -73,7 +79,7 @@ def load_history():
 
     for row in reader:
         issue = str(row.get("issue", "")).strip()
-        date = str(row.get("date", "")).strip()
+        date = parse_date(row.get("date", ""))
         red = [int(x) for x in re.findall(r"\d+", row.get("front", ""))]
         blue_nums = re.findall(r"\d+", row.get("back", ""))
 
@@ -81,24 +87,16 @@ def load_history():
             continue
 
         blue = int(blue_nums[0])
-        if not valid(issue, red, blue):
+        if not date or not valid(issue, red, blue):
             continue
 
-        item = {
-            "issue": issue,
-            "date": date,
-            "red": sorted(red),
-            "blue": blue
-        }
-
+        item = {"issue": issue, "date": date, "red": sorted(red), "blue": blue}
         if issue in draws and draws[issue] != item:
             raise RuntimeError(f"历史库内部期号冲突：{issue}")
-
         draws[issue] = item
 
     if len(draws) < 3500:
         raise RuntimeError(f"历史数据数量异常：只读取到 {len(draws)} 期，停止更新")
-
     return draws
 
 
@@ -109,7 +107,6 @@ def load_history_validation():
 
     if ssq.get("validation_errors", 1) != 0:
         raise RuntimeError("历史数据源的格式校验未通过")
-
     if cross.get("conflicts", []) or cross.get("conflict_count", 0) != 0:
         raise RuntimeError("历史数据源报告存在号码冲突")
 
@@ -117,7 +114,6 @@ def load_history_validation():
         "source_count": ssq.get("count"),
         "cross_checked": cross.get("checked", 0),
         "cross_conflicts": cross.get("conflict_count", 0),
-        "source_rows": ssq.get("source_rows", {})
     }
 
 
@@ -125,140 +121,90 @@ def load_latest():
     html = fetch(LATEST_URL).decode("utf-8", errors="replace")
     parser = TableParser()
     parser.feed(html)
-
     draws = {}
 
     for row in parser.rows:
         if len(row) < 4:
             continue
-
         issue = row[0].strip()
-        if not re.fullmatch(r"20\d{5}", issue):
-            continue
-
-        date_match = re.search(r"20\d{2}-\d{2}-\d{2}", row[1])
-        if not date_match:
+        date = parse_date(row[1])
+        if not date or not re.fullmatch(r"20\d{5}", issue):
             continue
 
         red_text = re.sub(r"\D", "", row[2])
         blue_text = re.sub(r"\D", "", row[3])
-
         if len(red_text) != 12 or len(blue_text) != 2:
             continue
 
-        red = [
-            int(red_text[i:i + 2])
-            for i in range(0, 12, 2)
-        ]
+        red = [int(red_text[i:i + 2]) for i in range(0, 12, 2)]
         blue = int(blue_text)
+        if valid(issue, red, blue):
+            draws[issue] = {
+                "issue": issue, "date": date, "red": sorted(red), "blue": blue
+            }
 
+    if len(draws) < 10:
+        raise RuntimeError(f"上海福彩近期数据不足：只读取到 {len(draws)} 期")
+    return draws
+
+
+def load_guangxi():
+    html = fetch(GUANGXI_URL).decode("utf-8", errors="replace")
+    parser = TableParser()
+    parser.feed(html)
+    draws = {}
+
+    for row in parser.rows:
+        if len(row) < 3:
+            continue
+        issue = row[0].strip()
+        date = parse_date(row[1])
+        if not date or not re.fullmatch(r"20\d{5}", issue):
+            continue
+
+        nums = [int(x) for x in re.findall(r"\d+", row[2])]
+        if len(nums) != 7:
+            continue
+
+        red, blue = nums[:6], nums[6]
         if not valid(issue, red, blue):
             continue
 
         draws[issue] = {
-            "issue": issue,
-            "date": date_match.group(),
-            "red": sorted(red),
-            "blue": blue
-        }
-
-    if not draws:
-        raise RuntimeError("近期官方开奖数据读取失败")
-
-    return draws
-
-def load_guangxi():
-    """读取中国福彩网官方近期数据；保留旧函数名以减少其他代码改动。"""
-    import subprocess
-    import tempfile
-
-    home = "https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/"
-    api = (
-        "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice"
-        "?name=ssq&issueCount=100&pageNo=1&pageSize=100&systemType=PC"
-    )
-    headers = [
-        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-              "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
-    ]
-
-    with tempfile.TemporaryDirectory() as folder:
-        cookie = folder + "/cookies.txt"
-
-        subprocess.run(
-            ["curl", "-fsSL", "-L", "--max-time", "40",
-             "-c", cookie, "-o", "/dev/null"] + headers + [home],
-            check=True, timeout=45
-        )
-
-        raw = subprocess.run(
-            ["curl", "-fsSL", "-L", "--max-time", "40",
-             "-b", cookie, "-H", "Accept: application/json",
-             "-H", "Referer: " + home] + headers + [api],
-            check=True, capture_output=True, text=True, timeout=45
-        ).stdout
-
-    payload = json.loads(raw)
-    if str(payload.get("state")) != "0":
-        raise RuntimeError("中国福彩网接口返回异常")
-
-    rows = payload.get("result")
-    if not isinstance(rows, list) or not rows:
-        raise RuntimeError("中国福彩网没有返回开奖数据")
-
-    draws = {}
-    for row in rows:
-        issue = str(row.get("code", "")).strip()
-        date_match = re.search(
-            r"20\\d{2}-\\d{2}-\\d{2}", str(row.get("date", ""))
-        )
-        try:
-            red = [int(x) for x in str(row.get("red", "")).split(",")]
-            blue = int(str(row.get("blue", "")).strip())
-        except (TypeError, ValueError):
-            continue
-
-        if not date_match or not valid(issue, red, blue):
-            continue
-
-        draws[issue] = {
-            "issue": issue,
-            "date": date_match.group(),
-            "red": sorted(red),
-            "blue": blue
+            "issue": issue, "date": date, "red": sorted(red), "blue": blue
         }
 
     if len(draws) < 10:
-        raise RuntimeError(
-            f"中国福彩网有效数据不足：只读取到 {len(draws)} 期"
-        )
-
+        raise RuntimeError(f"广西福彩官方历史页读取不足：只读取到 {len(draws)} 期")
     return draws
+
+
 def main():
     history = load_history()
     validation = load_history_validation()
-    latest = load_latest()
+    shanghai = load_latest()
     guangxi = load_guangxi()
+
     verified_latest = {}
-
-    for issue, official in latest.items():
-        if issue not in guangxi:
+    for issue, official in shanghai.items():
+        other = guangxi.get(issue)
+        if other is None:
             continue
-
-        other = guangxi[issue]
-        if official["red"] != other["red"] or official["blue"] != other["blue"]:
-            raise RuntimeError(f"上海福彩与广西福彩号码冲突：{issue}")
-
+        if (
+            official["date"] != other["date"]
+            or official["red"] != other["red"]
+            or official["blue"] != other["blue"]
+        ):
+            raise RuntimeError(f"上海福彩与广西福彩官方数据冲突：{issue}")
         verified_latest[issue] = official
 
     if len(verified_latest) < 10:
         raise RuntimeError(
-            f"两地交叉核验期数不足：{len(verified_latest)}期，停止更新"
+            f"两家官方来源交叉核验期数不足：{len(verified_latest)}期，停止更新"
         )
 
-    latest = verified_latest
     conflicts = []
-    for issue, official in latest.items():
+    for issue, official in verified_latest.items():
         if issue in history:
             old = history[issue]
             if old["red"] != official["red"] or old["blue"] != official["blue"]:
@@ -266,14 +212,11 @@ def main():
 
     if conflicts:
         raise RuntimeError(
-            "历史数据与近期官方数据号码不一致，停止写入："
-            + ", ".join(conflicts)
+            "历史数据与近期官方数据号码不一致，停止写入：" + ", ".join(conflicts)
         )
 
-    # 以全量历史库为基础，用近期官方数据补齐最新期。
-    history.update(latest)
+    history.update(verified_latest)
 
-    # 保留已有文件中不冲突的记录，不覆盖已经核验的数据。
     if OUTPUT.exists():
         old = json.loads(OUTPUT.read_text(encoding="utf-8"))
         if isinstance(old, list):
@@ -284,16 +227,10 @@ def main():
                 if valid(issue, red, blue) and issue not in history:
                     history[issue] = item
 
-    result = sorted(
-        history.values(),
-        key=lambda x: x["issue"],
-        reverse=True
-    )
-
+    result = sorted(history.values(), key=lambda x: x["issue"], reverse=True)
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding="utf-8"
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
     report = {
@@ -305,20 +242,18 @@ def main():
         "historical_cross_checked": validation["cross_checked"],
         "historical_conflicts": validation["cross_conflicts"],
         "recent_official_source": "上海福彩 + 广西福彩（双源一致）",
-        "recent_official_count": len(latest),
-        "recent_conflicts": conflicts
+        "recent_official_count": len(verified_latest),
+        "recent_conflicts": conflicts,
     }
-
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2),
-        encoding="utf-8"
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
     print(
         f"更新成功：共 {len(result)} 期；"
         f"历史交叉核验 {validation['cross_checked']} 期；"
-        f"近期官方数据 {len(latest)} 期。"
+        f"近期官方双源核验 {len(verified_latest)} 期。"
     )
 
 
