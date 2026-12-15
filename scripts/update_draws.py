@@ -167,11 +167,12 @@ def load_guangxi():
         if not date or not re.fullmatch(r"20\d{5}", issue):
             continue
 
-        nums = [int(x) for x in re.findall(r"\d+", row[2])]
-        if len(nums) != 7:
+        number_text = re.sub(r"\D", "", row[2])
+        if len(number_text) != 14:
             continue
 
-        red, blue = nums[:6], nums[6]
+        red = [int(number_text[i:i + 2]) for i in range(0, 12, 2)]
+        blue = int(number_text[12:14])
         if not valid(issue, red, blue):
             continue
 
