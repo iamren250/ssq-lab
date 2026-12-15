@@ -49,10 +49,15 @@ class TableParser(HTMLParser):
         self.cell = None
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
         if tag == "tr":
             self.row = []
         elif tag in ("td", "th") and self.row is not None:
             self.cell = []
+        elif tag == "img" and self.cell is not None:
+            value = attrs.get("alt") or attrs.get("title") or ""
+            if value:
+                self.cell.append(value)
 
     def handle_data(self, data):
         if self.cell is not None:
@@ -175,7 +180,12 @@ def load_guangxi():
         }
 
     if len(draws) < 10:
-        raise RuntimeError(f"广西福彩官方历史页读取不足：只读取到 {len(draws)} 期")
+        sample = re.sub(r"\\s+", " ", html[:1600])
+        raise RuntimeError(
+            f"广西福彩官方历史页读取不足：只读取到 {len(draws)} 期；"
+            f"网页长度={len(html)}，表格行数={len(parser.rows)}，"
+            f"解析样例={parser.rows[:3]}，网页开头={sample[:700]}"
+        )
     return draws
 
 
